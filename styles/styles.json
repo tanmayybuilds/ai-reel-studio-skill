@@ -1,0 +1,11 @@
+{
+  "_about": "The six built-in styles. The guide for each is styles/<file>, the pictures are styles/previews/.",
+  "styles": [
+    {"id": "01", "file": "01-mascot-desk.md", "name": "Mascot Desk", "look": "A cute cartoon mascot on warm paper explains the problem and the fix with pop-up cards.", "best": "tips, problem and solution, small businesses", "mood": "playful"},
+    {"id": "02", "file": "02-cartoon-city-news.md", "name": "Cartoon City News", "look": "A colourful 3D toon city with news headlines, signs and falling coins.", "best": "news, money, product launches", "mood": "upbeat"},
+    {"id": "03", "file": "03-build-up-3d.md", "name": "Build-Up 3D", "look": "One object on a 3D street keeps getting upgraded until it is absurd.", "best": "funny escalation, before and after, features", "mood": "playful"},
+    {"id": "04", "file": "04-dark-ui-walkthrough.md", "name": "Dark UI Walkthrough", "look": "Near-black, floating devices with real screens, glowing accents, big words.", "best": "apps, websites, AI tools, tutorials", "mood": "corporate"},
+    {"id": "05", "file": "05-line-art-story.md", "name": "Line-Art Story", "look": "White line drawings that draw themselves on a dark stage with one glowing hero.", "best": "stories, lessons, motivation, history", "mood": "elegant"},
+    {"id": "06", "file": "06-toon-world-saga.md", "name": "Toon World Saga", "look": "Little 3D characters live the story: office, factory, stage, moon, space.", "best": "how something started, big ideas, science", "mood": "playful"}
+  ]
+}

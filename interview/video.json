@@ -1,0 +1,18 @@
+{
+  "_about": "Asked for every new video, one at a time. The style is always asked, even when the user has a favourite.",
+  "questions": [
+    {"id": "mode", "only_if_several_modes": true, "ask": "How are we making this one?",
+     "options": [{"value": "voice", "label": "From your voice recording"}, {"value": "record", "label": "From a video you recorded"}, {"value": "idea", "label": "From an idea, I do everything"}]},
+    {"id": "style", "type": "style", "ask": "Which style should this video have?", "why": "I ask before every video, so nothing gets edited in the wrong style."},
+    {"id": "source", "type": "file", "when": {"mode": ["record"]}, "ask": "Give me the video file you recorded.", "why": "I work on a copy. Your file is never changed."},
+    {"id": "micFile", "type": "file", "when": {"mode": ["record"], "mic": ["separate", "varies"]}, "ask": "Is there a separate microphone recording for it?",
+     "options": [{"value": "none", "label": "No, use the camera sound"}]},
+    {"id": "voiceover", "type": "file", "when": {"mode": ["voice"]}, "ask": "Give me your voice recording."},
+    {"id": "idea", "type": "text", "when": {"mode": ["idea"]}, "ask": "What is the idea? A topic, a link, rough points or a full script all work."},
+    {"id": "assets", "type": "files", "ask": "Is there anything I must show? Screenshots, photos, clips, a product, links.",
+     "why": "Give me a folder, files or links.", "options": [{"value": "none", "label": "Nothing, you decide"}]},
+    {"id": "track", "type": "file", "when": {"music": ["own"]}, "ask": "Which music track is for this video?",
+     "options": [{"value": "none", "label": "I don't have one", "note": "I make a simple one."}]},
+    {"id": "goal", "type": "text", "ask": "What should viewers do or remember after watching?", "options": [{"value": "usual", "label": "My usual ending"}]}
+  ]
+}

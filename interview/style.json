@@ -1,0 +1,11 @@
+{
+  "_about": "Asked when the user wants to create their own style.",
+  "questions": [
+    {"id": "name", "type": "text", "ask": "What should we call your style?"},
+    {"id": "references", "type": "files", "ask": "Send me the videos you want it to look like: Instagram, YouTube or TikTok links, or downloaded files. Two or three are best, one is enough.",
+     "why": "I study how they are cut, the text, the text animation, the colours, the camera and the sound. If Instagram blocks a link, download the reel and give me the file."},
+    {"id": "love", "type": "text", "ask": "What do you like most about them?", "why": "I copy the approach, not their footage, logo or characters."},
+    {"id": "change", "type": "text", "ask": "Is there anything in them you do not want?", "options": [{"value": "nothing", "label": "Nothing, get as close as you can"}]},
+    {"id": "own", "type": "files", "ask": "Do you already have music, sound effects, fonts, overlays or graphics for it?", "options": [{"value": "none", "label": "No", "note": "After studying the reel I tell you what is worth downloading."}]}
+  ]
+}
