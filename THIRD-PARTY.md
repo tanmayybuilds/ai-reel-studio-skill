@@ -21,6 +21,11 @@
 | NumPy, SciPy | BSD |
 | Pillow | MIT-CMU |
 | Kokoro voice model | Apache-2.0 (kokoro-onnx: MIT) |
+| ONNX Runtime, with Kokoro | MIT |
+| eSpeak NG and phonemizer, pronunciation for Kokoro | GPL-3.0 |
 | Chatterbox voice model | MIT |
+| PyTorch, with Chatterbox | BSD-3-Clause (the Windows build for NVIDIA cards also contains NVIDIA's CUDA libraries, under NVIDIA's terms) |
 | yt-dlp | Unlicense |
 | uv | MIT / Apache-2.0 |
+| Python 3.12 (3.11 for Chatterbox), when the computer has no suitable one | PSF licence |
+| Microsoft Visual C++ runtime files, only on Windows PCs without them (package `msvc-runtime` 14.51.36231) | Proprietary: Microsoft Software License Terms for Visual Studio 2022, "Distributable Code" |

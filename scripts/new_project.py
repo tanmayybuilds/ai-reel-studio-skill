@@ -4,7 +4,7 @@
 <studio>/Raw/<Title>/Edit/     the engine for this one video: scripts, storyboard page, project.json, STYLE.md (never overwritten: Edit-v2, ...)
 Plain Python 3.8+, no packages.
 """
-import json, re, shutil, socket, subprocess, sys
+import os, re, shutil, socket, subprocess, sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -14,14 +14,24 @@ from studio_config import read_json, skill_root, write_json  # noqa: E402
 SKILL = skill_root()
 
 
+def port_is_free(port):
+    with socket.socket() as s:
+        if os.name == "nt":  # Windows also reserves ports nobody uses, so only a real bind tells (and a connect waits 2 seconds)
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            try:
+                s.bind(("127.0.0.1", port))
+                return True
+            except OSError:
+                return False
+        return bool(s.connect_ex(("127.0.0.1", port)))
+
+
 def free_port(studio, start=4320):
     """A port nothing uses now and no other video was given."""
     taken = {(read_json(f, {}) or {}).get("port") for f in (studio / "Raw").glob("*/Edit*/project.json")}
     for port in range(start, start + 500):
-        if port not in taken:
-            with socket.socket() as s:
-                if s.connect_ex(("127.0.0.1", port)):
-                    return port
+        if port not in taken and port_is_free(port):
+            return port
     raise SystemExit("no free port found")
 
 
@@ -87,7 +97,10 @@ def gather(items, folder):
 def create(studio, cfg, draft):
     title, mode = draft["title"], draft["mode"]
     a = cfg["answers"]
-    folder = studio / "Raw" / (re.sub(r'[<>:"/\\|?*\x00-\x1f]', "", title).strip(" .")[:60] or "Video")
+    name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "", title).strip(" .")[:60].strip(" .") or "Video"
+    if re.fullmatch(r"(con|prn|aux|nul|com\d|lpt\d)(\..*)?", name, re.I):  # names Windows keeps for itself
+        name = "Video " + name
+    folder = studio / "Raw" / name
     edit, n = folder / "Edit", 1
     while edit.exists():
         n += 1
@@ -132,9 +145,32 @@ def create(studio, cfg, draft):
     return edit
 
 
+def relink(studio, edit, config):
+    """A video whose studio or skill folder was moved, or came from another computer: point its paths to where things are now."""
+    old = str(config.get("studio", "")).rstrip("/")
+    if old == studio.as_posix() and config.get("skill") == SKILL.as_posix():
+        return
+    missing = []
+
+    def find(v):
+        p = str(v).replace("\\", "/")
+        return (studio / p[len(old) + 1:]).as_posix() if old and p.lower().startswith(old.lower() + "/") else v
+    for d, key in ((config, "source"), (config, "sourceOriginal"), (config, "voiceover"), (config, "assets"), (config, "export"),
+                   (config.get("music") or {}, "src"), (config.get("voice") or {}, "sample")):
+        if d.get(key):
+            d[key] = find(d[key])
+            if key != "export" and not (edit / d[key]).exists():
+                missing.append(f"{key}: {d[key]}")
+    config.update(studio=studio.as_posix(), skill=SKILL.as_posix(), chrome=(read_json(studio / "Tools" / "paths.json", {}) or {}).get("chrome"))
+    write_json(edit / "project.json", config)
+    if missing:
+        print("These files of the video are not on this computer. Ask the user for them and put the new paths into project.json:\n- " + "\n- ".join(missing) + "\n")
+
+
 def open_project(studio, cfg, draft):
     edit = Path(draft["project"])
     config = read_json(edit / "project.json")
+    relink(studio, edit, config)
     if draft["style"] != config.get("style"):
         apply_style(studio, edit, config, draft["style"])
         write_json(edit / "project.json", config)

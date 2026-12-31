@@ -8,14 +8,14 @@ import argparse, json, subprocess, wave
 
 import numpy as np
 
-from project import ANALYSIS, CONFIG, EDIT, resolve, run, save_config
+from project import ANALYSIS, CONFIG, EDIT, resolve, run, save_config, seconds_label
 
 
 def probe(path):
     """(width, height as shown, duration, {needs a clean working copy: why})."""
     out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
                           "stream=width,height,pix_fmt,color_transfer,r_frame_rate,avg_frame_rate:stream_side_data=rotation:format=duration",
-                          "-of", "json", str(path)], capture_output=True, text=True, check=True).stdout
+                          "-of", "json", str(path)], capture_output=True, text=True, encoding="utf8", errors="replace", check=True).stdout
     data = json.loads(out)
     stream = data["streams"][0] if data.get("streams") else {}
     w, h = stream.get("width"), stream.get("height")
@@ -46,7 +46,7 @@ def working_copy(source, why):
         return out
     print(f"making a working copy ({', '.join(why)}): analysis/{out.name}")
     vf = [f"fps={CONFIG['fps']}"]
-    filters = subprocess.run(["ffmpeg", "-hide_banner", "-filters"], capture_output=True, text=True).stdout
+    filters = subprocess.run(["ffmpeg", "-hide_banner", "-filters"], capture_output=True, text=True, encoding="utf8", errors="replace").stdout
     if "HDR" in why and " zscale " in filters:
         vf.append("zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv")
     elif "HDR" in why:
@@ -182,13 +182,13 @@ def plate_exposure(source, at, track, runs, lumas):
 
 
 def sheets(source, duration):
-    label = "drawtext=text='%{eif\\:t\\:d}s':x=4:y=4:fontsize=18:fontcolor=white:box=1:boxcolor=black@0.6"
-    run("ffmpeg", "-y", "-i", source, "-vf", f"fps=1,scale=240:-1,{label},tile=8x6:padding=2", "-q:v", "4", ANALYSIS / "aroll-sheet-%02d.jpg")
+    label = seconds_label(18, 4)
+    run("ffmpeg", "-y", "-i", source, "-vf", f"fps=1,scale=240:-1{label},tile=8x6:padding=2", "-q:v", "4", ANALYSIS / "aroll-sheet-%02d.jpg")
     assets = resolve(CONFIG.get("assets"))
     if assets and assets.exists():
         for f in sorted(assets.iterdir()):
             if f.suffix.lower() in (".mp4", ".mov", ".mkv", ".webm"):
-                run("ffmpeg", "-y", "-i", f, "-vf", f"fps=1/2,scale=360:-1,{label},tile=5x4:padding=3", "-frames:v", "1", "-q:v", "3", ANALYSIS / f"asset-{f.stem}.jpg")
+                run("ffmpeg", "-y", "-i", f, "-vf", f"fps=1/2,scale=360:-1{label},tile=5x4:padding=3", "-frames:v", "1", "-q:v", "3", ANALYSIS / f"asset-{f.stem}.jpg")
 
 
 def main():

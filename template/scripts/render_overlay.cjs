@@ -47,7 +47,7 @@ async function slice({browser, page}, from, to, out) {
     return;
   }
   const started = Date.now(), at = args.indexOf('--workers');
-  const fit = Math.max(1, Math.min(4, Math.floor((os.totalmem() / 1e9 - 4) / 1.5), Math.floor(os.cpus().length / 2)));
+  const fit = Math.max(1, Math.min(4, Math.floor((os.totalmem() / 1e9 - (process.platform === 'win32' ? 5 : 4)) / 1.5), Math.floor(os.cpus().length / 2)));
   const count = at >= 0 ? Number(args[at + 1]) : fit;
   const first = await open();
   const frames = Math.round(await first.page.evaluate('window.duration') * FPS);

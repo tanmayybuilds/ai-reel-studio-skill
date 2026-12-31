@@ -23,6 +23,7 @@ import cv2
 import numpy as np
 
 from project import CONFIG, EDIT, FPS, concat_scenes, load, scene_encoder, style_id
+from studio_paths import read_image
 
 W0, H0 = 1080, 1920
 BRAND = json.loads((EDIT / "storyboard" / "brand.json").read_text(encoding="utf8"))
@@ -266,7 +267,7 @@ def render_beat(beat, start_t, height, bg):
 
     if kind in ("clip", "image"):
         path = find(base["src"])
-        sw, sh_ = media_size(path) if kind == "clip" else cv2.imread(str(path)).shape[1::-1]
+        sw, sh_ = media_size(path) if kind == "clip" else read_image(path).shape[1::-1]
         if layout == "full":
             cw = w
             ch = int(round(cw * sh_ / sw)) // 2 * 2
@@ -286,7 +287,7 @@ def render_beat(beat, start_t, height, bg):
             if layout == "full" and not whole:
                 full_bg = clip_frames(path, base.get("from", 0), base.get("speed", 1.0), n, w // 4, h // 4)
         else:
-            pic = cv2.imread(str(path))
+            pic = read_image(path)
             scaled = cv2.resize(pic, (cw, int(round(pic.shape[0] * cw / pic.shape[1]))), interpolation=cv2.INTER_AREA)
             frames_fg = []
             if scaled.shape[0] > ch * 1.15:

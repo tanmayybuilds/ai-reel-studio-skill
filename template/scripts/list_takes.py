@@ -5,7 +5,7 @@ Writes analysis/takes-<track>.txt: one line per island, "start-end (length) text
 """
 import argparse, re, subprocess
 
-from project import ANALYSIS, CONFIG, MODEL, WHISPER, run
+from project import ANALYSIS, CONFIG, hear, run
 
 ap = argparse.ArgumentParser()
 ap.add_argument("track", choices=["vo", "cam"])
@@ -29,8 +29,7 @@ for i, (a, b) in enumerate(islands):
     f = out / f"{i:03d}.wav"
     run("ffmpeg", "-y", "-ss", f"{max(a - .08, 0):.3f}", "-to", f"{b + .08:.3f}", "-i", wav, f)
     # -mc 0: no carried-over context, so a retake is heard fresh instead of merged with the take before it.
-    r = subprocess.run([str(WHISPER), "-m", str(MODEL), "-f", str(f), "-l", CONFIG.get("language", "auto"), "-nt", "-np", "-mc", "0", "-t", "6"], capture_output=True)
-    text = " ".join(r.stdout.decode("utf8", "replace").split())
+    text = " ".join(hear(f, "-l", CONFIG.get("language", "auto"), "-nt", "-np", "-mc", "0").split())
     rows.append(f"{a:7.2f}-{b:7.2f} ({b - a:4.1f}s) {text}")
     print(rows[-1], flush=True)
 (ANALYSIS / f"takes-{args.track}.txt").write_text("\n".join(rows), encoding="utf8")

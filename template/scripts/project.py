@@ -2,14 +2,13 @@
 import ctypes, json, os, subprocess
 from pathlib import Path
 
-from studio_paths import whisper_cli  # a copy lives in every project, so old projects keep working if the skill moves
+from studio_paths import replace_file, seconds_label, whisper  # noqa: F401 - a copy lives in every project, so old projects keep working if the skill moves
 
 EDIT = Path(__file__).resolve().parents[1]
 CONFIG = json.loads((EDIT / "project.json").read_text(encoding="utf-8-sig"))
 STUDIO = Path(CONFIG["studio"])
 SKILL = Path(CONFIG["skill"])
 
-WHISPER = whisper_cli(STUDIO)
 MODEL = STUDIO / "Tools" / "models" / CONFIG.get("whisperModel", "ggml-small-q5_1.bin")
 FPS = CONFIG["fps"]
 ANALYSIS = EDIT / "analysis"
@@ -38,6 +37,11 @@ def dialogue_wav():
     return ANALYSIS / ("vo-full.wav" if CONFIG.get("voiceover") else "cam-full.wav")
 
 
+def hear(wav, *flags, out=None):
+    """Speech recognition with this video's model: whisper-cli flags in, printed text out, files at `out` + .json/.srt."""
+    return whisper(STUDIO, wav, *flags, out=out, weights=MODEL)
+
+
 def run(*args):
     done = subprocess.run([str(a) for a in args], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
     if done.returncode:
@@ -46,6 +50,7 @@ def run(*args):
 
 def workers(gb_each=2.0, most=4):
     """How many renders to run at once: limited by memory first, then by processor cores."""
+    system = 5 if os.name == "nt" else 4  # GB the computer needs for itself; Windows 11 takes more
     try:
         if os.name == "nt":
             class Mem(ctypes.Structure):
@@ -57,7 +62,7 @@ def workers(gb_each=2.0, most=4):
             total = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
     except (ValueError, OSError, AttributeError):
         total = 8e9
-    return max(1, min(most, int((total / 1e9 - 4) / gb_each), (os.cpu_count() or 2) // 2))
+    return max(1, min(most, int((total / 1e9 - system) / gb_each), (os.cpu_count() or 2) // 2))
 
 
 def style_id():

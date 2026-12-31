@@ -11,6 +11,7 @@ import mediapipe as mp
 import numpy as np
 
 from project import CONFIG, FPS, MEDIA, concat_scenes, load, resolve, scene_encoder
+from studio_paths import write_image
 
 SOURCE = resolve(CONFIG["source"])
 SW, SH = CONFIG["sourceSize"]
@@ -69,7 +70,7 @@ class Matte:
         plate = np.clip(empty_room * gain, 0, 255)
         plate[ok] = talk[ok]
         plate = plate.astype(np.uint8)
-        cv2.imwrite(str(MEDIA.parent / "analysis" / "talk-plate.jpg"), plate)
+        write_image(MEDIA.parent / "analysis" / "talk-plate.jpg", plate)
         return plate
 
     def __call__(self, frame):

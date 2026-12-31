@@ -31,7 +31,9 @@ function createServer(root) {
         const save = writeQueue.then(async () => {
           const next = {...reviews, [data.id]: entry};
           await fsp.writeFile(reviewFile + '.tmp', JSON.stringify(next, null, 2));
-          await fsp.rename(reviewFile + '.tmp', reviewFile);
+          for (let left = 20; ; left--) { // on Windows a virus scanner or a sync app can hold the file for a moment
+            try { await fsp.rename(reviewFile + '.tmp', reviewFile); break; } catch (error) { if (!left) throw error; await new Promise(r => setTimeout(r, 100)); }
+          }
           reviews = next;
         });
         writeQueue = save.catch(() => {});

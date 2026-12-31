@@ -9,7 +9,7 @@ Writes media/dialogue-master.wav, analysis/speech-evidence/, analysis/words.json
 """
 import json
 
-from project import ANALYSIS, CONFIG, FPS, MEDIA, MODEL, WHISPER, dialogue_wav, load, resolve, run, save
+from project import ANALYSIS, CONFIG, FPS, MEDIA, dialogue_wav, hear, load, resolve, run, save
 from timing import heard_words, time_words, voiced
 
 plan = load("edit-plan.json")
@@ -49,7 +49,7 @@ times = {}
 for beat in plan["beats"]:
     wav = evidence / f"{beat['id']}.wav"
     run("ffmpeg", "-y", "-ss", beat["start"], "-t", beat["duration"], "-i", MEDIA / "dialogue-master.wav", "-ar", "16000", "-ac", "1", wav)
-    run(WHISPER, "-m", MODEL, "-f", wav, "-l", CONFIG.get("language", "auto"), "-ml", "1", "-sow", "-ojf", "-of", evidence / beat["id"], "-np", "-t", "6")
+    hear(wav, "-l", CONFIG.get("language", "auto"), "-ml", "1", "-sow", "-ojf", "-np", out=evidence / beat["id"])
     # whisper.cpp can split a multibyte character across tokens, so decode leniently.
     heard = heard_words(json.loads((evidence / f"{beat['id']}.json").read_text(encoding="utf8", errors="replace"))["transcription"])
     print(beat["id"], f"{beat['start']:.2f}-{beat['end']:.2f}  heard:", " ".join(f"{w}@{a:.2f}" for w, a, _ in heard))

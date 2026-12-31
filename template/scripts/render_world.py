@@ -10,7 +10,7 @@ import argparse, hashlib, json, os, shutil, subprocess
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from project import ANALYSIS, EDIT, FPS, STUDIO, load
+from project import ANALYSIS, EDIT, FPS, STUDIO, load, replace_file
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--only", default="")
@@ -64,7 +64,7 @@ def one(item):
     if done.returncode or not tmp.exists():
         raise SystemExit(f"{name}: HyperFrames could not render this scene\n{(done.stdout + done.stderr)[-1500:]}")
     out.parent.mkdir(parents=True, exist_ok=True)
-    tmp.replace(out)
+    replace_file(tmp, out)
     stamp.write_text(key)
     print(f"{name}: {spec['duration']:.1f}s -> {out.relative_to(EDIT)}", flush=True)
 

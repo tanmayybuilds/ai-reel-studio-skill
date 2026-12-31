@@ -1,6 +1,12 @@
 {
-  "_about": "Setup questions, asked one at a time by scripts/studio.py. `when` hides a question unless earlier answers match: every key must contain one of its values.",
+  "_about": "Setup questions, asked one at a time by scripts/studio.py. `when` hides a question unless earlier answers match: every key must contain one of its values. `only` shows an option on that computer only.",
   "questions": [
+    {"id": "computer", "ask": "Which computer will make your videos?",
+     "why": "The tools and the steps are different on each one.",
+     "options": [
+       {"value": "windows", "label": "Windows"},
+       {"value": "mac", "label": "Mac"},
+       {"value": "linux", "label": "Linux", "only": "linux"}]},
     {"id": "mode", "multi": true, "ask": "What do you want this studio to make for you?",
      "why": "It decides which tools you need and how much of the picture I create.",
      "options": [

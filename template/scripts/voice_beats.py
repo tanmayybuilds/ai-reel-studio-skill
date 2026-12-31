@@ -15,12 +15,12 @@ For each beat in script.json it:
   5. times each caption word of `spoken` across the voiced parts of the beat (syllable-weighted, silences skipped)
      into analysis/words.json, and writes start/end/duration into edit-plan.json and storyboard.json.
 """
-import argparse, hashlib, json, math, re, subprocess, sys
+import argparse, hashlib, json, math, os, re, subprocess, sys
 from pathlib import Path
 
 import numpy as np
 
-from project import ANALYSIS, CONFIG, EDIT, FPS, MEDIA, MODEL, SKILL, STUDIO, WHISPER, load, save
+from project import ANALYSIS, CONFIG, EDIT, FPS, MEDIA, SKILL, STUDIO, hear, load, save
 from timing import heard_words, read_wav, time_words, voiced
 
 VOICE = CONFIG.get("voice", {})
@@ -29,13 +29,13 @@ SR = 48000
 
 
 def sh(*args, quiet=True):
-    return subprocess.run([str(a) for a in args], check=True, capture_output=quiet, text=True)
+    return subprocess.run([str(a) for a in args], check=True, capture_output=quiet, text=True, encoding="utf8", errors="replace")
 
 
 def voice_python():
     paths = STUDIO / "Tools" / "paths.json"
     p = json.loads(paths.read_text(encoding="utf8")).get("voicePython") if paths.exists() else None
-    p = Path(p) if p else STUDIO / "Tools" / "voice-venv" / "bin" / "python"
+    p = Path(p) if p else STUDIO / "Tools" / "voice-venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
     if not p.exists():
         raise SystemExit("own-voice cloning is not installed: run install_tools.py --with voice-clone (see references/voice.md)")
     return p
@@ -89,7 +89,7 @@ def words_end(path, beat_id):
     tmp.mkdir(parents=True, exist_ok=True)
     wav = tmp / f"{beat_id}.wav"
     sh("ffmpeg", "-y", "-i", path, "-ar", 16000, "-ac", 1, wav)
-    sh(WHISPER, "-m", MODEL, "-f", wav, "-l", CONFIG.get("language", "auto"), "-ojf", "-of", tmp / beat_id, "-np", "-t", 6)
+    hear(wav, "-l", CONFIG.get("language", "auto"), "-ojf", "-np", out=tmp / beat_id)
     segs = json.loads((tmp / f"{beat_id}.json").read_text(encoding="utf8", errors="replace"))["transcription"]
     segs = [x for x in segs if x["text"].strip()]
     if not segs:
@@ -266,7 +266,7 @@ def main():
     for p in plan:
         wav = evidence / f"{p['id']}.wav"
         sh("ffmpeg", "-y", "-i", VO / f"{p['id']}.wav", "-ar", 16000, "-ac", 1, wav)
-        sh(WHISPER, "-m", MODEL, "-f", wav, "-l", CONFIG.get("language", "auto"), "-ml", "1", "-sow", "-ojf", "-of", evidence / p["id"], "-np", "-t", 6)
+        hear(wav, "-l", CONFIG.get("language", "auto"), "-ml", "1", "-sow", "-ojf", "-np", out=evidence / p["id"])
         heard = json.loads((evidence / f"{p['id']}.json").read_text(encoding="utf8", errors="replace"))["transcription"]
         spoken = next(b["spoken"] for b in beats if b["id"] == p["id"])
         words[p["id"]] = time_words(spoken, voiced(VO / f"{p['id']}.wav"), heard_words(heard))

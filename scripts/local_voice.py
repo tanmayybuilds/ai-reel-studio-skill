@@ -2,7 +2,7 @@
 
 Used by template/scripts/voice_beats.py and scripts/voices.py. Runs in the studio's Python environment.
 """
-import json, re, shutil, subprocess, sys
+import os, re, shutil, subprocess, sys, tempfile
 from pathlib import Path
 
 # The first letter of a Kokoro voice is its language, the second is f (female) or m (male).
@@ -43,6 +43,32 @@ def kokoro_say(studio, voice, text, out):
     sf.write(str(out), samples, rate)
 
 
+def powershell(script, **values):
+    """Run a script in the PowerShell every Windows has. The values travel as environment variables, never inside the script text."""
+    exe = Path(os.environ.get("SystemRoot", "C:/Windows")) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+    done = subprocess.run([str(exe), "-NoProfile", "-NonInteractive", "-Command", "$ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'; " + script],
+                          env={**os.environ, **values}, stdin=subprocess.DEVNULL, capture_output=True)
+    if done.returncode:
+        raise SystemExit("the Windows voice did not work: " + done.stderr.decode("utf8", "replace")[-600:])
+
+
+# Windows has two sets of voices: the older desktop ones, and the newer ones that come with each language in the settings.
+PS_OLD = "Add-Type -AssemblyName System.Speech; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
+PS_NEW = "$null = [Windows.Media.SpeechSynthesis.SpeechSynthesizer, Windows.Media.SpeechSynthesis, ContentType = WindowsRuntime]; "
+PS_LIST = (PS_OLD + "$v = @($s.GetInstalledVoices() | Where-Object { $_.Enabled } | ForEach-Object { $_.VoiceInfo.Name + '|' + $_.VoiceInfo.Culture.Name }); "
+           "try { " + PS_NEW + "$v += @([Windows.Media.SpeechSynthesis.SpeechSynthesizer]::AllVoices | ForEach-Object { $_.DisplayName + '|' + $_.Language }) } catch { } "
+           "[IO.File]::WriteAllLines($env:REEL_OUT, [string[]]$v)")
+PS_SAY = (PS_OLD + "$text = [IO.File]::ReadAllText($env:REEL_TEXT); $old = @($s.GetInstalledVoices() | ForEach-Object { $_.VoiceInfo.Name }); "
+          "if ($env:REEL_VOICE -eq 'default' -or $old -contains $env:REEL_VOICE) { "
+          "if ($env:REEL_VOICE -ne 'default') { $s.SelectVoice($env:REEL_VOICE) }; $s.SetOutputToWaveFile($env:REEL_OUT); $s.Speak($text); $s.Dispose() } else { "
+          + PS_NEW + "Add-Type -AssemblyName System.Runtime.WindowsRuntime; $w = New-Object Windows.Media.SpeechSynthesis.SpeechSynthesizer; "
+          "$w.Voice = [Windows.Media.SpeechSynthesis.SpeechSynthesizer]::AllVoices | Where-Object { $_.DisplayName -eq $env:REEL_VOICE } | Select-Object -First 1; "
+          "$wait = [WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and "
+          "$_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' } | Select-Object -First 1; "
+          "$task = $wait.MakeGenericMethod([Windows.Media.SpeechSynthesis.SpeechSynthesisStream]).Invoke($null, @($w.SynthesizeTextToStreamAsync($text))); $task.Wait(); "
+          "$from = [IO.WindowsRuntimeStreamExtensions]::AsStreamForRead($task.Result); $to = [IO.File]::Create($env:REEL_OUT); $from.CopyTo($to); $to.Close() }")
+
+
 JOKE_VOICES = set("Albert|Bad News|Bahh|Bells|Boing|Bubbles|Cellos|Good News|Jester|Junior|Organ|Superstar|Trinoids|Whisper|Wobble|Zarvox".split("|"))
 
 
@@ -51,10 +77,11 @@ def system_voices():
         lines = subprocess.run(["say", "-v", "?"], capture_output=True, text=True, encoding="utf-8", errors="replace").stdout.splitlines()
         return [(m.group(1).strip(), m.group(2)) for m in (re.match(r"(.+?)\s{2,}([a-z]{2,3}[_-]\w+)", l) for l in lines) if m and m.group(1).strip() not in JOKE_VOICES]
     if sys.platform == "win32":
-        ps = ("Add-Type -AssemblyName System.Speech; (New-Object System.Speech.Synthesis.SpeechSynthesizer).GetInstalledVoices() | "
-              "ForEach-Object { $_.VoiceInfo.Name + '|' + $_.VoiceInfo.Culture }")
-        out = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True).stdout
-        return [tuple(l.split("|")) for l in out.splitlines() if "|" in l]
+        folder = Path(tempfile.mkdtemp())
+        powershell(PS_LIST, REEL_OUT=str(folder / "voices.txt"))
+        lines = (folder / "voices.txt").read_text(encoding="utf-8-sig").splitlines()
+        shutil.rmtree(str(folder), ignore_errors=True)
+        return [tuple(l.split("|", 1)) for l in dict.fromkeys(lines) if "|" in l]
     return [("default", "en")]
 
 
@@ -65,14 +92,10 @@ def system_say(voice, text, out):
         subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(aiff), str(out)], check=True)
         aiff.unlink()
     elif sys.platform == "win32":
-        # The voice name and the path travel as arguments, never inside the script text.
-        ps = ("param($voice, $file) Add-Type -AssemblyName System.Speech; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
-              "if ($voice -and $voice -ne 'default') { $s.SelectVoice($voice) }; [Console]::InputEncoding = [Text.Encoding]::UTF8; "
-              "$s.SetOutputToWaveFile($file); $s.Speak([Console]::In.ReadToEnd()); $s.Dispose()")
-        script = Path(out).with_suffix(".ps1")
-        script.write_text(ps, encoding="utf-8-sig")
-        subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script), voice or "default", str(out)], input=text, text=True, encoding="utf-8", check=True)
-        script.unlink()
+        words = Path(out).with_suffix(".txt")
+        words.write_text(text, encoding="utf8")
+        powershell(PS_SAY, REEL_TEXT=str(words), REEL_VOICE=voice or "default", REEL_OUT=str(out))
+        words.unlink()
     else:
         exe = shutil.which("espeak-ng") or shutil.which("espeak")
         if not exe:

@@ -16,9 +16,7 @@ from PIL import Image, ImageDraw, ImageFont
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from brand_colors import hexa  # noqa: E402
 from studio_config import load_studio, studio_folder  # noqa: E402
-from studio_paths import model, whisper_cli  # noqa: E402
-
-LABEL = "drawtext=text='%{eif\\:t\\:d}s':x=6:y=6:fontsize=26:fontcolor=white:box=1:boxcolor=black@0.6"
+from studio_paths import seconds_label, whisper, write_image  # noqa: E402
 
 
 def ff(*args):
@@ -34,7 +32,7 @@ def download(url, studio):
     paths = json.loads((studio / "Tools" / "paths.json").read_text(encoding="utf8"))
     before = set(out.iterdir())
     cmd = [paths["ytdlp"], "--no-playlist", "--no-progress", "-f", "bv*[height<=1920]+ba/b", "--merge-output-format", "mp4", "--max-filesize", "500M",
-           "--js-runtimes", f"node:{paths['node']}", "-P", str(out), "-o", "%(id)s.%(ext)s", "--print", "after_move:filepath", "--no-simulate", url]
+           "--js-runtimes", f"node:{paths['node']}", "-P", str(out), "-o", "%(id)s.%(ext)s", "--print", "after_move:filepath", "--no-simulate", "--encoding", "utf-8", url]
     done = subprocess.run(cmd, capture_output=True, text=True, encoding="utf8", errors="replace")
     lines = [l for l in done.stdout.splitlines() if l.strip() and Path(l.strip()).exists()]
     if done.returncode or not lines:
@@ -124,7 +122,7 @@ def pops(video, cuts, out):
     view = cv2.applyColorMap((255 * heat / max(heat.max(), 1e-6)).astype(np.uint8), cv2.COLORMAP_INFERNO)
     mid = v[len(v) // 2].clip(0, 255).astype(np.uint8)
     both = np.hstack([cv2.cvtColor(mid, cv2.COLOR_GRAY2BGR), view])
-    cv2.imwrite(str(out / "where-things-appear.jpg"), cv2.resize(both, None, fx=3, fy=3, interpolation=cv2.INTER_CUBIC))
+    write_image(out / "where-things-appear.jpg", cv2.resize(both, None, fx=3, fy=3, interpolation=cv2.INTER_CUBIC))
     times, last = [], -1.0
     for i in np.argsort(-part * local):
         t = (i + 1) / fps
@@ -196,11 +194,11 @@ def main():
     video = download(a.video, studio) if re.match(r"https?://", a.video) else Path(a.video).expanduser().resolve()
     if not video.is_file():
         raise SystemExit(f"not found: {video}")
-    name = re.sub(r"[^\w -]+", "", a.name or video.stem)[:40] or "reference"
+    name = re.sub(r"[^\w -]+", "", a.name or video.stem)[:40].strip() or "reference"
     out = (studio / "Styles" / a.style if a.style else studio / "References" / "Studies") / name
     (out / "frames").mkdir(parents=True, exist_ok=True)
     info = json.loads(subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height,r_frame_rate:stream_side_data=rotation:format=duration", "-of", "json",
-                                      str(video)], capture_output=True, text=True, check=True).stdout)
+                                      str(video)], capture_output=True, text=True, encoding="utf8", errors="replace", check=True).stdout)
     st, duration = info["streams"][0], float(info["format"]["duration"])
     SIZE = (st["width"], st["height"])
     if any(abs(int(s.get("rotation", 0))) % 180 == 90 for s in st.get("side_data_list", [])):
@@ -214,8 +212,7 @@ def main():
             return []
         ff("-i", video, "-vn", "-ac", "1", "-ar", "16000", out / "sound.wav")
         lang = a.language
-        subprocess.run([str(whisper_cli(studio)), "-m", str(model(studio)), "-f", str(out / "sound.wav"), "-l", lang, "-ml", "1", "-sow", "-oj", "-osrt", "-of", str(out / "words"),
-                        "-np", "-t", "6"], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        whisper(studio, out / "sound.wav", "-l", lang, "-ml", "1", "-sow", "-oj", "-osrt", "-np", out=out / "words")
         (out / "sound.wav").unlink()
         data = json.loads((out / "words.json").read_text(encoding="utf8", errors="replace"))["transcription"]
         (out / "words.json").unlink()
@@ -223,7 +220,7 @@ def main():
 
     with ThreadPoolExecutor(4) as pool:
         pool.submit(ff, "-i", video, "-vf", "fps=1", "-q:v", "2", out / "frames" / "f%03d.jpg")
-        sheet = pool.submit(ff, "-i", video, "-vf", f"fps=1,scale=300:-2,{LABEL},tile=6x2:padding=4", "-q:v", "3", out / "sheet-%02d.jpg")
+        sheet = pool.submit(ff, "-i", video, "-vf", f"fps=1,scale=300:-2{seconds_label(26, 6)},tile=6x2:padding=4", "-q:v", "3", out / "sheet-%02d.jpg")
         colours, cam, appear, heard = pool.submit(palette, video, out), pool.submit(camera, video, cuts, duration), pool.submit(pops, video, cuts, out), pool.submit(listen)
         (main_c, accents), shots, (moments, pop_count, bands), words = colours.result(), cam.result(), appear.result(), heard.result()
         sheet.result()

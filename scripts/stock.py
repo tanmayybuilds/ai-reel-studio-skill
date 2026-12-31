@@ -19,14 +19,10 @@ Standard library only, so it runs with any Python 3.
 import argparse, json, os, re, sys, urllib.error, urllib.parse, urllib.request
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from studio_config import read_json, studio_folder  # noqa: E402
+
 UA = {"User-Agent": "ai-reel-studio-stock/1.0"}
-
-
-def find_studio(start):
-    for p in [start, *start.parents]:
-        if (p / "Tools").is_dir() and (p / "Raw").is_dir():
-            return p
-    return Path(__file__).resolve().parents[3]
 
 
 def load_keys(studio):
@@ -194,7 +190,7 @@ def main():
     a = ap.parse_args()
 
     cwd = Path.cwd()
-    studio = find_studio(cwd)
+    studio = studio_folder()
     keys = load_keys(studio)
     if a.kind == "check" or a.check:
         sys.exit(0 if check(keys) else 1)
@@ -212,7 +208,7 @@ def main():
         if a.source in ("pixabay", "both"):
             items += pixabay(keys, a.kind, a.query, a.n, a.orientation)
 
-    edit = cwd if (cwd / "project.json").exists() else None
+    edit = cwd if "skill" in (read_json(cwd / "project.json", {}) or {}) else None
     folder = {"sfx": "sfx", "music": "music"}.get(a.kind, "stock")
     out = Path(a.out) if a.out else (edit / "storyboard" / "assets" / folder if edit else cwd / folder)
     credits_file = (edit or out) / "credits.json"

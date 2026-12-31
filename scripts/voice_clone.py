@@ -14,6 +14,7 @@ READY = HOME / "chatterbox-ready"  # written after the first complete load: from
 os.environ["HF_HOME"] = str(HOME)
 os.environ.setdefault("PKUSEG_HOME", str(HOME / "pkuseg"))  # a small word list the library fetches too
 socket.setdefaulttimeout(60)  # a stalled download fails with a message instead of waiting forever
+os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")  # Windows copies the files instead, that is fine
 os.environ.setdefault("HF_HUB_DISABLE_XET", "1")  # plain downloads time out and resume, the Xet client could hang
 os.environ.setdefault("HF_HUB_DOWNLOAD_TIMEOUT", "30")
 if READY.exists():
@@ -50,15 +51,19 @@ def main():
     print("voice model on", dev, flush=True)
     for job in spec["jobs"]:
         started = time.time()
-        torch.manual_seed(job.get("seed", 1))
-        wav = model.generate(
-            job["text"],
-            language_id=spec.get("language", "hi"),
-            audio_prompt_path=spec["sample"],
-            exaggeration=spec.get("exaggeration", 0.6),
-            cfg_weight=spec.get("cfg", 0.5),
-            temperature=spec.get("temperature", 0.8),
-        )
+
+        def say():
+            torch.manual_seed(job.get("seed", 1))
+            return model.generate(job["text"], language_id=spec.get("language", "hi"), audio_prompt_path=spec["sample"], exaggeration=spec.get("exaggeration", 0.6),
+                                  cfg_weight=spec.get("cfg", 0.5), temperature=spec.get("temperature", 0.8))
+        try:
+            wav = say()
+        except torch.cuda.OutOfMemoryError:
+            print("the graphics card has too little memory, using the processor", flush=True)
+            del model
+            torch.cuda.empty_cache()
+            model = ChatterboxMultilingualTTS.from_pretrained(device="cpu")
+            wav = say()
         out = Path(job["out"])
         out.parent.mkdir(parents=True, exist_ok=True)
         ta.save(str(out), wav.cpu(), model.sr)

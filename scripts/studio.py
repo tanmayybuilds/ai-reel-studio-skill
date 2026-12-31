@@ -12,15 +12,40 @@
   studio.py run <script> [args]       run any script of the skill or of the current video with the right tools on the path
   studio.py board [stop]              open or stop the storyboard page of the current video
 """
-import json, os, re, shutil, subprocess, sys, time, urllib.request
+import ctypes, json, os, re, shutil, subprocess, sys, time, urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from studio_config import POINTER, find_studio, read_json, skill_root, write_json  # noqa: E402
+import computer  # noqa: E402
+from studio_config import POINTER, find_studio, is_studio, read_json, save_profile, skill_root, write_json  # noqa: E402
 
 SKILL = skill_root()
 WINDOWS = os.name == "nt"
-ME = f'{"python" if WINDOWS else "python3"} "{Path(__file__).resolve()}"'
+
+
+def launcher():
+    """How the agent can start this file again. On Windows the words have to work in PowerShell, cmd and Git Bash alike: a plain
+    word first, then a quoted path with forward slashes. `python` there is often only a link to the Microsoft Store, so try it."""
+    if not WINDOWS:
+        return f'python3 "{Path(__file__).resolve()}"'
+    me = f'"{Path(__file__).resolve().as_posix()}"'
+    for word in ("python", "py"):
+        exe = shutil.which(word)
+        try:
+            if exe and (os.path.normcase(exe) == os.path.normcase(sys.executable) or subprocess.run(
+                    [exe, "-c", "import sys; sys.exit(sys.version_info < (3, 8))"], stdin=subprocess.DEVNULL, capture_output=True, timeout=20).returncode == 0):
+                return f"{word} {me}"
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    if "MSYSTEM" in os.environ:  # Git Bash
+        return f'"{Path(sys.executable).as_posix()}" {me}'
+    short = ctypes.create_unicode_buffer(1024)  # Python was just installed and this window doesn't know it yet: its path, without spaces
+    ctypes.windll.kernel32.GetShortPathNameW(sys.executable, short, 1024)
+    exe = short.value or sys.executable
+    return f'{exe} {me}' if " " not in exe else f'& "{exe}" {me}'  # (& is PowerShell's way to start a quoted path)
+
+
+ME = launcher()
 LANGUAGES = {"english": "en", "hindi": "hi", "hinglish": "hi", "spanish": "es", "french": "fr", "german": "de", "italian": "it", "portuguese": "pt",
              "arabic": "ar", "russian": "ru", "japanese": "ja", "korean": "ko", "chinese": "zh", "mandarin": "zh", "dutch": "nl", "polish": "pl",
              "turkish": "tr", "swedish": "sv", "danish": "da", "norwegian": "no", "finnish": "fi", "greek": "el", "hebrew": "he", "malay": "ms",
@@ -47,7 +72,7 @@ class State:
     def save(self):
         if self.studio:
             derive(self.cfg)
-            write_json(self.studio / "studio.json", self.cfg)
+            save_profile(self.studio, self.cfg)
             write_json(POINTER, {"studio": str(self.studio), "skill": str(SKILL)})
         else:
             write_json(POINTER, {"setup": self.a, "skill": str(SKILL)})
@@ -63,8 +88,7 @@ def derive(cfg):
     """The settings the scripts read, worked out from the answers."""
     a = cfg["answers"]
     cfg["modes"] = modes(a)
-    lang = str(a.get("language", "English")).strip().lower()
-    code = LANGUAGES.get(lang) or (lang if re.fullmatch(r"[a-z]{2}", lang) else next((c for n, c in LANGUAGES.items() if n in lang), "auto"))
+    code = language_code(a)
     cfg["whisperLanguage"] = code
     cfg["captionLang"] = {"latin": f"{code}-Latn", "english": "en", "none": "none"}.get(a.get("captions"), code)
     cfg.setdefault("loudness", -14)
@@ -87,6 +111,129 @@ def modes(a):
     return ["voice", "record", "idea"] if "all" in m else [x for x in ("voice", "record", "idea") if x in m]
 
 
+# ---------------------------------------------------------------- the computer, question 1
+def settled(a):
+    """The user's answer fits the computer this runs on. Nothing else is asked or installed before that."""
+    return a.get("computer") is not None and a["computer"] == computer.value()
+
+
+def origin(st):
+    """The computer this studio was set up on, None when it isn't known yet."""
+    tools = read_json(st.studio / "Tools" / "paths.json", {}) if st.studio else {}
+    return st.a.get("computer") or {"windows": "windows", "macos": "mac", "linux": "linux"}.get((tools or {}).get("os"))
+
+
+def ask_computer(st):
+    if st.studio or len(st.a):
+        print("Tell the user: \"One question first, then we go on where you stopped. Your answers are saved.\"\n")
+    else:
+        print("Tell the user: \"Let's set up your video studio. I ask a few short questions, one at a time, then I show you what I would install "
+              "and why. Nothing is installed before you say yes.\"\n")
+    ask(load_questions("setup")[0], "setup question 1 of about 20", "Ask it even if you can see which computer this is. Save the user's own words.")
+
+
+def other_computer(said):
+    now, choice = computer.mismatch(said)
+    print(f"STEP: the computer\nTELL THE USER: \"{now} {choice}\"\nNothing was installed. Stop here and wait for the answer.")
+    if computer.value():
+        print(f"\nONLY if the user wants to use this computer, RUN: {ME} answer computer {computer.value()}")
+
+
+def answer_computer(st, text):
+    said = computer.understand(text)
+    if said is None:
+        raise SystemExit(f"{text!r} does not say clearly which computer it is, so nothing was saved. Ask again: \"Will a Windows computer or a Mac make your videos?\" "
+                         "The studio needs a computer, it does not run on a phone, a tablet or a Chromebook.")
+    if said != computer.value():
+        if st.cfg.get("installed") and settled(st.a):
+            return other_needs_setup()
+        if settled(st.a):  # they changed their mind before the install
+            st.a.pop("computer")
+            st.save()
+        return other_computer(said)
+    if origin(st) not in (None, said):
+        return moved(st)
+    st.a["computer"] = said
+    st.save()
+    print("saved: computer\n")
+    return show_next(st)
+
+
+def other_needs_setup():
+    print(f"This studio is set up on {computer.NAMES[computer.value()]}, and nothing was changed. Another computer needs its own setup, because the tools are different.\n"
+          f"TELL THE USER: on the other computer, {computer.OPEN_THERE}. If they copy the studio folder there too and open the chat in it, their answers stay "
+          "and only the tools are installed again.")
+
+
+def settle(st):
+    """Before every command. False: this computer has to be sorted out first, and what to do was printed."""
+    was, now = origin(st), computer.value()
+    if was is None:
+        if st.cfg.get("installed") and now:  # finished before this question existed
+            st.a["computer"] = now
+            st.save()
+        return True
+    if was == now:
+        if st.cfg.get("installed") and not st.a.get("computer"):
+            st.a["computer"] = now
+            st.save()
+        return True
+    if not st.studio:  # only answers so far: the question is simply asked again
+        st.a.pop("computer", None)
+        return True
+    if now in ("windows", "mac"):
+        moved(st)
+    else:  # a Linux container or WSL often only looks at the user's folder: never take it over without a question
+        other_computer(was)
+    return False
+
+
+def moved(st):
+    """The studio folder came from the other kind of computer: keep the answers, find the files again, install the tools again."""
+    cfg, a, was = st.cfg, st.a, origin(st)
+    old = str(a.get("studioFolder") or "").replace("\\", "/").rstrip("/")
+
+    def find(v):
+        """The path on this computer, None when the file isn't here."""
+        if not isinstance(v, str) or v == "none" or re.match(r"https?://", v):
+            return v
+        p = v.replace("\\", "/")
+        f = st.studio / p[len(old):].lstrip("/") if old and p.lower().startswith(old.lower() + "/") else Path(v)
+        return str(f) if f.exists() else None
+
+    def refresh(d, keys):
+        for k in keys:
+            if d and k in d:
+                new = [find(x) for x in d[k]] if isinstance(d[k], list) else find(d[k])
+                if new is None or isinstance(new, list) and None in new:
+                    d.pop(k)
+                else:
+                    d[k] = new
+    refresh(a, ["logo"])
+    refresh(cfg, ["current"])
+    refresh(cfg.get("draft"), ["project", "source", "micFile", "voiceover", "assets", "track"])
+    refresh(cfg.get("styleDraft"), ["references", "own"])
+    if cfg.get("draft", {}).get("was") and not cfg["draft"].get("project"):
+        cfg.pop("draft")  # it was about an older video that did not come along
+    voice = cfg.get("voice") or {}
+    if voice.get("engine") == "system" or voice.get("sample") and not find(voice["sample"]):
+        cfg.pop("voice")  # the built-in voices are different here, or the recording is missing
+    elif voice.get("sample"):
+        voice["sample"] = find(voice["sample"])
+    if a.get("voiceKind") == "clone" and not computer.can_clone():
+        a.pop("voiceKind")
+        cfg.pop("voice", None)
+    a["computer"], a["studioFolder"] = computer.value(), str(st.studio)
+    cfg["installed"] = False
+    cfg.pop("installApproved", None)
+    write_json(st.studio / "Tools" / "paths.json", {})  # the tool list of the other computer
+    st.save()
+    write_studio_files(st)
+    print(f"TELL THE USER: \"This studio folder was set up on {computer.NAMES[was]}, now it is on {computer.NAMES[computer.value()]}. Your answers and videos are still here. "
+          "The tools have to be installed again for this computer.\"\n")
+    show_next(st)
+
+
 def values(a, key):
     if key == "mode":
         return modes(a)
@@ -99,8 +246,37 @@ def applies(when, a):
 
 
 # ---------------------------------------------------------------- asking and reading answers
-def ask(q, step, options=None, extra=""):
-    options = options if options is not None else q.get("options", [])
+def language_code(a):
+    lang = str(a.get("language", "English")).strip().lower()
+    return LANGUAGES.get(lang) or (lang if re.fullmatch(r"[a-z]{2}", lang) else next((c for n, c in LANGUAGES.items() if n in lang), "auto"))
+
+
+def has_system_voice(a):
+    """Windows and macOS only bring voices for some languages."""
+    code = language_code(a)
+    if "language" not in a or code == "auto" or computer.value() not in ("windows", "mac"):
+        return True
+    import local_voice
+    try:
+        return any(c.lower().replace("_", "-").split("-")[0] == code for _, c in local_voice.system_voices())
+    except (SystemExit, OSError):
+        return False
+
+
+def options_of(q, a=None):
+    """The options that work on this computer, and with the answers so far."""
+    opts = [o for o in q.get("options", []) if o.get("only") in (None, computer.value())]
+    if q["id"] == "voiceKind" and not computer.can_clone():
+        opts = [o for o in opts if o["value"] != "clone"]
+    if q["id"] == "voiceKind" and a and not has_system_voice(a):
+        opts = [o for o in opts if o["value"] != "system"]
+    return opts
+
+
+def ask(q, step, extra="", options=None):
+    options = options if options is not None else options_of(q)
+    if q.get("type") in ("file", "files"):
+        extra = f"HOW TO GIVE A FILE (tell the user): {computer.file_tip()}" + (f"\n{extra}" if extra else "")
     lines = [f"STEP: {step}", "ASK THE USER this one question, then stop and wait for the answer:", "", f"  {q['ask']}"]
     for i, o in enumerate(options, 1):
         lines.append(f"  {i}. {o['label']}" + (f": {o['note']}" if o.get("note") else ""))
@@ -142,12 +318,14 @@ def choose(text, options):
 
 
 def parse(q, text, options=None):
-    options = options if options is not None else q.get("options", [])
+    options = options if options is not None else options_of(q)
     kind = q.get("type", "choice")
     text = text.strip()
     if not text:
         raise SystemExit("the answer is empty")
     if q.get("multi"):
+        if re.fullmatch(r"\d( \d)+", text):  # PowerShell turns 1,3 without quotes into 1 3
+            text = text.replace(" ", ",")
         found = [choose(p, options) for p in re.split(r"\s*(?:,|&|\band\b|\+)\s*", text) if p]
         if None in found:
             raise SystemExit(f"could not match {text!r}. Use the numbers, for example \"1,3\"")
@@ -201,35 +379,81 @@ def style_options(st):
 
 def ask_style(st, q, step):
     board = SKILL / "styles" / "previews" / "style-board.jpg"
-    ask(q, step, style_options(st), f"SHOW THE USER this picture of the six styles (send it or open it): {board}\n"
+    ask(q, step, options=style_options(st), extra=f"SHOW THE USER this picture of the six styles (send it or open it): {board}\n"
         f"If they want to see one move: {board.parent}, files 01.mp4 to 06.mp4. The colours there are an example, theirs will be used.\n"
         "Offer every numbered option. If the user sends a reel as an example, that means \"Create my own style\".")
 
 
 # ---------------------------------------------------------------- the steps
+def taken(folder):
+    """The folder holds files of another program, or of an older studio, that the setup would write over."""
+    return any((folder / f).exists() for f in ("studio.json", "Tools/paths.json"))
+
+
+def suggested_folder():
+    first, n = usual_folder(), 1
+    folder = first
+    while taken(folder):
+        n += 1
+        folder = first.with_name(f"{first.name} {n}")
+    return folder
+
+
+def usual_folder():
+    home = Path.home()
+    if not WINDOWS:
+        return home / "Documents" / "AI Reel Studio"
+    # Documents is usually synced by OneDrive on Windows, so the studio goes beside it.
+    return home / "AI Reel Studio" if not folder_problem(home / "AI Reel Studio") else Path(home.anchor) / "AI Reel Studio"
+
+
+def folder_problem(folder):
+    """Windows only: what would break in this folder, or None. The video tools can't read every path."""
+    if not WINDOWS:
+        return None
+    if not str(folder).isascii():
+        return "the path has letters that some video tools for Windows can't open (use only A to Z, numbers and spaces; video titles may have any letters)"
+    if len(str(folder)) > 70:
+        return "the path is too long, and Windows stops at 260 letters including everything inside (use at most 70)"
+    if str(folder).startswith("\\\\"):
+        return "it is a network folder, which is too slow and unreliable for video"
+    clouds = [os.environ[k] for k in ("OneDrive", "OneDriveConsumer", "OneDriveCommercial") if os.environ.get(k)]
+    if any(os.path.normcase(str(folder)).startswith(os.path.normcase(c)) for c in clouds) or re.search(r"[\\/](OneDrive|Dropbox|Google Drive|iCloudDrive)", str(folder), re.I):
+        return "it is inside a cloud-synced folder, which would upload several GB of tools and lock files while a video renders"
+    return None
+
+
 def setup_questions(st):
     return [q for q in load_questions("setup") if applies(q.get("when"), st.a)]
 
 
 def show_next(st):
     cfg, a = st.cfg, st.a
+    if not settled(a):
+        return ask_computer(st)
     asked = setup_questions(st)
     for i, q in enumerate(asked, 1):
         if q["id"] not in a:
             total = len(asked) if "mode" in a else "about 20"
             extra = ""
-            if i == 1:
-                print("Tell the user: \"Let's set up your video studio. I ask a few short questions, one at a time, then I show you what I would install "
-                      "and why. Nothing is installed before you say yes.\"\n")
             if q["id"] == "studioFolder":
-                extra = f"SUGGEST: {Path.home() / 'Documents' / 'AI Reel Studio'}"
-            return ask(q, f"setup question {i} of {total}", None, extra)
+                extra = f"SUGGEST: {suggested_folder()}"
+            return ask(q, f"setup question {i} of {total}", extra, options_of(q, a))
     if not cfg.get("installed"):
+        import install_tools
+        stop, slow = install_tools.advice(st.studio, cfg)
+        if stop:
+            print("STEP: this computer is not ready yet\nTELL THE USER, nothing was installed:\n- " + "\n- ".join(stop) +
+                  f"\n\nWhen it is fixed, RUN: {ME} next      (less to install: {ME} change mode)")
+            return None
         if cfg.get("installApproved"):
             print(f"STEP: install\nRUN (10 to 30 minutes, in the background if you can; safe to run again): {ME} run install_tools install\nThen run: {ME} next")
             return None
         print("STEP: the last setup question, the install plan\nSHOW THE USER this whole table: every tool, what it does and how it helps them.\n")
-        subprocess.run([sys.executable, str(SKILL / "scripts" / "install_tools.py"), "plan"], check=False)
+        if slow:
+            print("TELL THE USER FIRST:\n- " + "\n- ".join(slow) + "\n")
+        install_tools.plan(st.studio, cfg)
+        print(f"\nTELL THE USER: \"{computer.permission_tip()}\"" if computer.permission_tip() else "")
         print("\nASK THE USER: \"Everything is free and runs on your own computer. Shall I install these now?\"\nWait for a clear yes.\n"
               f'THEN RUN: {ME} answer install yes      (or: answer install no)')
         return None
@@ -260,14 +484,14 @@ def voice_step(st):
     lang = st.cfg["whisperLanguage"]
     if kind == "clone":
         print("STEP: your voice\nASK THE USER: \"Please record about 30 seconds of yourself talking naturally in a quiet room and give me the file. "
-              "Is this your own voice?\"\nOnly continue when the user confirms that it is their own voice (or that the speaker agreed).\n"
+              "Is this your own voice?\"\n" + f"HOW TO GIVE A FILE (tell the user): {computer.file_tip()}\nOnly continue when the user confirms that it is their own voice (or that the speaker agreed).\n"
               f"THEN RUN: {ME} run voices clone \"<file>\" --mine --language {lang}\nPlay the test file to the user. If they don't like it: a cleaner recording, or "
               f"{ME} change voiceKind")
     else:
         engine = " --engine system" if kind == "system" else ""
         print(f"STEP: choose the voice\nRUN: {ME} run voices {'list' if engine else 'sample'} --language {lang}{engine}\n"
               "It speaks one line in several voices. SHOW THE USER the page or the files it prints, and ASK which number they like.\n"
-              f"THEN RUN: {ME} run voices choose <voice name>{engine} --language {lang}")
+              f"THEN RUN: {ME} run voices choose \"<voice name>\"{engine} --language {lang}")
     print(f"Then run: {ME} next")
 
 
@@ -304,7 +528,7 @@ def video_step(st):
             continue
         if q["id"] == "mode":
             opts = [o for o in q["options"] if o["value"] in cfg["modes"]]
-            return ask(q, f"new video \"{d['title']}\"", opts)
+            return ask(q, f"new video \"{d['title']}\"", options=opts)
         if q["id"] == "style":
             q = dict(q, ask=f"Before I edit \"{d['title']}\": which style should this video have?")
             if d.get("was"):
@@ -325,12 +549,19 @@ def video_step(st):
 def answer(st, qid, text):
     cfg, a = st.cfg, st.a
     draft = cfg.get("draft")
+    if qid == "computer":
+        return answer_computer(st, text)
+    if not settled(a):
+        print(f"NOT saved yet: {qid}. The computer comes first.\n")
+        return ask_computer(st)
     if qid == "install":
         if text.strip().lower() in ("yes", "y", "ok", "1"):
             cfg["installApproved"] = True
             st.save()
             return show_next(st)
-        print("Nothing was installed. Ask what the user would like to leave out or change. Voice kinds and modes can be changed with: "
+        cfg.pop("installApproved", None)
+        st.save()
+        print("Nothing was installed. I ask again in the next chat. Ask what the user would like to leave out or change. Voice kinds and modes can be changed with: "
               f"{ME} change voiceKind   or   {ME} change mode")
         return None
     if cfg.get("styleDraft") is not None and qid in ("name", "references", "love", "change", "own"):
@@ -359,19 +590,31 @@ def answer(st, qid, text):
         q = next((x for x in load_questions("setup") if x["id"] == qid), None)
         if q is None:
             raise SystemExit(f"no question called {qid!r} here. Run: {ME} next")
-        value = parse(q, text)
+        value = parse(q, text, options_of(q, a))
         if qid == "logo" and value != "none" and Path(value).suffix.lower() not in (".png", ".jpg", ".jpeg", ".webp", ".svg"):
             raise SystemExit("the logo should be a PNG, JPG, WEBP or SVG picture. Ask the user for one of those")
         if qid == "studioFolder":
             folder = Path(value).expanduser().resolve()
-            if (folder / "studio.json").exists():
+            if is_studio(folder):
                 raise SystemExit(f"there is already a studio in {folder}. Ask for another folder, or go there and run next")
+            if taken(folder):
+                raise SystemExit(f"{folder} already belongs to another program or an older studio, and nothing in it was changed.\nTell the user and offer this one instead: {suggested_folder()}")
             if SKILL == folder or SKILL in folder.parents:
                 raise SystemExit("the studio folder must be outside the skill folder")
+            problem = folder_problem(folder)
+            if problem:
+                raise SystemExit(f"this folder will not work well: {problem}.\nTell the user why and offer this one instead: {suggested_folder()}")
+            import install_tools
+            need, free = install_tools.need_gb(None, {"answers": a, "modes": modes(a)}), computer.free_gb(folder)
+            if free < need:
+                raise SystemExit(f"only {free:.1f} GB free there, about {need:.1f} GB needed. Ask the user for a folder on a drive with more space, or to free some space")
             a[qid] = str(folder)
             st.create(folder)
         else:
             a[qid] = value
+        if qid == "language" and a.get("voiceKind") == "system" and not has_system_voice(a):
+            a.pop("voiceKind")
+            print(f"TELL THE USER: \"This computer has no built-in voice for {value}, so please choose another kind of voice.\"\n")
         if qid == "logo" and value != "none" and not str(value).startswith("http"):
             a.pop("brandColor", None)
             cfg.get("brand", {}).pop("color", None)
@@ -403,7 +646,8 @@ Never change or delete the user's files in `Raw/` or `References/`. Every export
 """
     for name in ("AGENTS.md", "CLAUDE.md"):
         f = st.studio / name
-        if not f.exists() or "AI Reel Studio skill" in f.read_text(encoding="utf8"):
+        old = f.read_text(encoding="utf8", errors="replace") if f.exists() else ""
+        if not f.exists() or old.startswith("# Video studio\n") and "This folder belongs to the AI Reel Studio skill in" in old:
             f.write_text(text, encoding="utf8")
 
 
@@ -417,13 +661,31 @@ def tool_env(studio):
     return env, paths
 
 
+def join_lists(args):
+    """PowerShell passes --only beat-01,beat-02 without quotes on as two words. Put such lists together again."""
+    out, open_list = [], False
+    for x in args:
+        if open_list and not x.startswith("-") and x not in ("preview", "final"):
+            out[-1] += ("" if out[-1].endswith(",") or x.startswith(",") else ",") + x
+            continue
+        if out and out[-1] in ("--only", "--voices", "--with", "--crop", "--hide"):
+            open_list = True
+        elif x.startswith("-"):
+            open_list = False
+        out.append(x)
+    return out
+
+
 def run_script(st, name, args):
     stem = re.sub(r"\.(py|cjs)$", "", Path(name).name)
+    args = join_lists(args) if WINDOWS else args
     if stem == "install_tools":
-        return subprocess.call([sys.executable, str(SKILL / "scripts" / "install_tools.py"), *args])
+        return subprocess.call([sys.executable, str(SKILL / "scripts" / "install_tools.py"), *args], stdin=subprocess.DEVNULL)
     if not st.studio:
         raise SystemExit(f"finish the setup first: {ME} next")
     env, paths = tool_env(st.studio)
+    if not paths.get("python"):
+        raise SystemExit(f"the tools are not installed yet: {ME} next")
     edit = Path(st.cfg["current"]) if st.cfg.get("current") else None
     if "--in" in args:
         i = args.index("--in")
@@ -435,7 +697,7 @@ def run_script(st, name, args):
         for ext, exe in ((".py", [paths.get("python") or sys.executable, "-X", "utf8"]), (".cjs", [paths.get("node") or "node"])):
             f = folder / (stem + ext)
             if f.exists():
-                return subprocess.call([*exe, str(f), *args], cwd=str(cwd) if cwd else None, env=env)
+                return subprocess.call([*exe, str(f), *args], cwd=str(cwd) if cwd else None, env=env, stdin=subprocess.DEVNULL)
     raise SystemExit(f"no script called {stem}" + ("" if edit else " (no video is open yet)"))
 
 
@@ -443,8 +705,8 @@ def board(st, stop):
     edit = Path(st.cfg.get("current") or "")
     if not st.cfg.get("current"):
         raise SystemExit("no video is open")
-    pidfile, port = edit / "analysis" / "board.pid", read_json(edit / "project.json")["port"]
-    url = f"http://127.0.0.1:{port}"
+    pidfile, config = edit / "analysis" / "board.pid", read_json(edit / "project.json")
+    url = f"http://127.0.0.1:{config['port']}"
 
     def alive():
         try:
@@ -453,16 +715,34 @@ def board(st, stop):
             return False
     if stop:
         if pidfile.exists() and alive():
-            os.kill(int(pidfile.read_text()), 15)
+            try:
+                os.kill(int(pidfile.read_text()), 15)
+            except (OSError, ValueError):
+                pass  # it was started another way or has just ended
         if pidfile.exists():
             pidfile.unlink()
         print("storyboard page stopped")
         return
     if not alive():
+        sys.path.insert(0, str(SKILL / "scripts"))
+        import new_project
+        if not new_project.port_is_free(config["port"]):  # another program took it, or Windows reserved it since
+            config["port"] = new_project.free_port(st.studio)
+            url = f"http://127.0.0.1:{config['port']}"
+            write_json(edit / "project.json", config)
         env, paths = tool_env(st.studio)
-        flags = {"creationflags": 0x00000008 | 0x00000200} if WINDOWS else {"start_new_session": True}
-        with open(edit / "analysis" / "board.log", "ab") as log:
-            p = subprocess.Popen([paths.get("node") or "node", str(edit / "storyboard" / "server.cjs")], cwd=str(edit), env=env, stdout=log, stderr=log, stdin=subprocess.DEVNULL, **flags)
+
+        def start(flags):
+            with open(edit / "analysis" / "board.log", "ab") as log:
+                return subprocess.Popen([paths.get("node") or "node", str(edit / "storyboard" / "server.cjs")], cwd=str(edit), env=env, stdout=log, stderr=log,
+                                        stdin=subprocess.DEVNULL, **flags)
+        if WINDOWS:  # no window, own group, and outside the agent's job, which would end the page together with this command
+            try:
+                p = start({"creationflags": 0x08000000 | 0x00000200 | 0x01000000})
+            except OSError:  # the job doesn't let it out
+                p = start({"creationflags": 0x08000000 | 0x00000200})
+        else:
+            p = start({"start_new_session": True})
         pidfile.write_text(str(p.pid))
         for _ in range(40):
             if alive():
@@ -500,16 +780,23 @@ def style_done(st, slug):
 
 def main():
     sys.stdout.reconfigure(encoding="utf-8", line_buffering=True)
+    sys.stderr.reconfigure(encoding="utf-8")
+    if WINDOWS:
+        ctypes.windll.kernel32.SetErrorMode(0x8003)  # a missing DLL gives an error to read, not a window that waits for a click
     if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help", "help"):
         print(__doc__)
         return 0
     cmd, args, st = sys.argv[1], sys.argv[2:], State()
+    if (cmd, args[:1]) != ("answer", ["computer"]) and not settle(st):
+        return 0
     if cmd == "next":
         show_next(st)
     elif cmd == "answer" and len(args) >= 2:
         answer(st, args[0], " ".join(args[1:]))
     elif cmd == "change" and args:
         qid = args[0]
+        if qid == "computer" and st.cfg.get("installed"):
+            return other_needs_setup() or 0
         if qid == "style":
             st.cfg.get("style", {}).pop("default", None)
         elif qid not in [q["id"] for q in load_questions("setup")] or qid == "studioFolder":
@@ -547,8 +834,8 @@ def main():
         else:
             edit = Path(args[0]).expanduser().resolve()
             project = read_json(edit / "project.json")
-            if not project:
-                raise SystemExit(f"{edit} is not an edit folder (it has no project.json)")
+            if not isinstance(project, dict) or not {"title", "skill", "styleName", "mode"} <= set(project):
+                raise SystemExit(f"{edit} is not an edit folder of this studio, so nothing was changed")
             st.cfg["draft"] = {"title": project["title"], "project": str(edit), "was": project.get("styleName")}
         st.save()
         show_next(st)

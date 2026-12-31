@@ -16,7 +16,7 @@ def stamp(t):
 
 def probe(path):
     out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type,width,height,nb_frames,duration:format=duration",
-                          "-of", "json", str(path)], capture_output=True, text=True, check=True).stdout
+                          "-of", "json", str(path)], capture_output=True, text=True, encoding="utf8", errors="replace", check=True).stdout
     return json.loads(out)
 
 

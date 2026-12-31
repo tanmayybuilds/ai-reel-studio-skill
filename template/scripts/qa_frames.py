@@ -12,6 +12,7 @@ import cv2
 import numpy as np
 
 from project import ANALYSIS, EDIT, MEDIA, load
+from studio_paths import read_image, write_image
 
 ap = argparse.ArgumentParser()
 ap.add_argument("fractions", nargs="*", type=float, default=[0.12, 0.5, 0.9])
@@ -35,7 +36,7 @@ for b in beats:
                                 "-frames:v", "1", "-vf", f"scale={TW}:{TH}", "-f", "rawvideo", "-pix_fmt", "bgr24", "-"],
                                capture_output=True, check=True).stdout
         base = np.frombuffer(frame, np.uint8).reshape(TH, TW, 3).astype(np.float32) if frame else np.zeros((TH, TW, 3), np.float32)
-        over = cv2.imread(str(stills / f"o-{str(t).zfill(6)}.png"), cv2.IMREAD_UNCHANGED)
+        over = read_image(stills / f"o-{str(t).zfill(6)}.png", cv2.IMREAD_UNCHANGED)
         if over is not None:
             over = cv2.resize(over, (TW, TH), interpolation=cv2.INTER_AREA).astype(np.float32)
             a = over[..., 3:4] / 255
@@ -49,5 +50,5 @@ for b in beats:
 sheet = np.vstack(rows)
 out = ANALYSIS / "qa" / "frames.jpg"
 out.parent.mkdir(parents=True, exist_ok=True)
-cv2.imwrite(str(out), sheet, [cv2.IMWRITE_JPEG_QUALITY, 85])
+write_image(out, sheet, [cv2.IMWRITE_JPEG_QUALITY, 85])
 print("look at", out.relative_to(EDIT))

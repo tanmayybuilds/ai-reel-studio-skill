@@ -9,6 +9,8 @@ import argparse
 import cv2
 import numpy as np
 
+from studio_paths import write_image
+
 ap = argparse.ArgumentParser()
 ap.add_argument("recording")
 ap.add_argument("out")
@@ -43,5 +45,5 @@ while True:
         canvas = np.vstack([canvas, view[-moved:]])
     prev = view
 
-cv2.imwrite(args.out, canvas, [cv2.IMWRITE_JPEG_QUALITY, 88])
+write_image(args.out, canvas, [cv2.IMWRITE_JPEG_QUALITY, 88])
 print("stitched", canvas.shape[1], "x", canvas.shape[0])

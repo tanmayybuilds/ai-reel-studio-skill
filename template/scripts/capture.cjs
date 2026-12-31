@@ -52,7 +52,7 @@ async function open(url, o) {
 }
 
 function target(name) {
-  const out = name.includes('/') ? path.resolve(edit, name) : path.join(edit, 'storyboard', 'assets', name);
+  const out = /[\\/]/.test(name) ? path.resolve(edit, name) : path.join(edit, 'storyboard', 'assets', name);
   fs.mkdirSync(path.dirname(out), {recursive: true});
   return out;
 }
